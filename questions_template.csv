@@ -1,0 +1,5 @@
+| difficulty | title | description | points | buggy_code | expected_output | test_cases | test_input |
+|---|---|---|---|---|---|---|---|
+| Level 1 | Simple Sum | Bug: Returns difference instead of sum. | 10 | def solve(a, b): return a - b | 5 | [{"input": "2 3", "expected": "5"}, {"input": "10 5", "expected": "15"}] | 2 3 |
+| Level 2 | Reverse Array | Bug: Sorts instead of reverses. | 20 | def solve(arr): return sorted(arr) | [3, 2, 1] | [{"input": "1,2,3", "expected": "[3, 2, 1]"}] | 1,2,3 |
+| Level 3 | Factorial | Bug: Returns 0 for all. | 30 | def solve(n): return 0 | 120 | [{"input": "5", "expected": "120"}] | 5 |

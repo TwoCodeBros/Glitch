@@ -23,8 +23,10 @@ def get_contests():
 
     # Format dates
     for c in res:
-        if c['start_datetime']: c['start_datetime'] = c['start_datetime'].isoformat()
-        if c['end_datetime']: c['end_datetime'] = c['end_datetime'].isoformat()
+        if c['start_datetime'] and not isinstance(c['start_datetime'], str):
+            c['start_datetime'] = c['start_datetime'].isoformat()
+        if c['end_datetime'] and not isinstance(c['end_datetime'], str):
+            c['end_datetime'] = c['end_datetime'].isoformat()
         
     return jsonify({'contests': res})
 
@@ -53,16 +55,19 @@ def create_contest():
 @bp.route('/<contest_id>', methods=['GET'])
 @admin_required
 def get_contest_detail(contest_id):
+    c_id = int(contest_id) if str(contest_id).isdigit() else contest_id
     query = "SELECT contest_id as id, contest_name as title, description, start_datetime, end_datetime, status FROM contests WHERE contest_id=%s"
-    res = db_manager.execute_query(query, (contest_id,))
+    res = db_manager.execute_query(query, (c_id,))
     
     if not res:
         return jsonify({'error': 'Contest not found'}), 404
         
     contest = res[0]
     # Format dates
-    if contest['start_datetime']: contest['start_time'] = contest['start_datetime'].isoformat() # admin.js expects start_time
-    if contest['end_datetime']: contest['end_time'] = contest['end_datetime'].isoformat()
+    if contest['start_datetime']: 
+        contest['start_time'] = contest['start_datetime'] if isinstance(contest['start_datetime'], str) else contest['start_datetime'].isoformat()
+    if contest['end_datetime']: 
+        contest['end_time'] = contest['end_datetime'] if isinstance(contest['end_datetime'], str) else contest['end_datetime'].isoformat()
     
     return jsonify({'contest': contest})
 
@@ -94,46 +99,7 @@ def update_contest(contest_id):
     
     return jsonify({'success': True})
 
-@bp.route('/<contest_id>/countdown', methods=['GET', 'POST'])
-@admin_required
-def manage_countdown(contest_id):
-    if request.method == 'POST':
-        data = request.get_json()
-        action = data.get('action') # 'start' or 'stop'
-        duration = data.get('duration') # in minutes
-        
-        from extensions import socketio
-        key_name = f"contest_{contest_id}_countdown"
-        
-        if action == 'start':
-            # Calculate end time
-            end_time = datetime.datetime.utcnow() + datetime.timedelta(minutes=int(duration))
-            target_level = data.get('target_level')
-            val = json.dumps({'active': True, 'end_time': end_time.isoformat(), 'duration': duration, 'target_level': target_level})
-            
-            db_manager.execute_update(
-                "INSERT INTO admin_state (key_name, value) VALUES (%s, %s) ON DUPLICATE KEY UPDATE value=%s",
-                (key_name, val, val)
-            )
-            socketio.emit('contest:countdown', {'contest_id': contest_id, 'active': True, 'end_time': end_time.isoformat(), 'duration': duration, 'target_level': target_level})
-            
-        elif action == 'stop':
-            val = json.dumps({'active': False})
-            db_manager.execute_update(
-                "INSERT INTO admin_state (key_name, value) VALUES (%s, %s) ON DUPLICATE KEY UPDATE value=%s",
-                (key_name, val, val)
-            )
-            socketio.emit('contest:countdown', {'contest_id': contest_id, 'active': False})
-            
-        return jsonify({'success': True})
-    else:
-        key_name = f"contest_{contest_id}_countdown"
-        res = db_manager.execute_query("SELECT value FROM admin_state WHERE key_name=%s", (key_name,))
-        if res:
-             try:
-                 return jsonify(json.loads(res[0]['value']))
-             except: pass
-        return jsonify({'active': False})
+
 
 # === Control ===
 
@@ -326,13 +292,13 @@ def get_questions():
             'id': q['question_id'],
             'round_number': q['round_number'],
             'number': q['question_number'],
-            'title': q['question_title'],
-            'description': q.get('question_description', ''), 
+            'title': q['title'],
+            'description': q.get('description', ''), 
             'expected_output': q.get('expected_output'),
             'buggy_code': q['buggy_code'], # Send directly 
             'boilerplate': {allowed_lang: q['buggy_code']}, # Use correct lang key
             'test_cases': tcs, 
-            'difficulty': q['difficulty_level'],
+            'difficulty': q['difficulty'],
             # If question has specific override (unlikely in current schema but possible), use it? 
             # No, strictly follow Round language.
             'allowed_language': allowed_lang
@@ -422,14 +388,12 @@ def run_code():
              u_res = db_manager.execute_query("SELECT user_id FROM users WHERE username=%s", (user_id,))
              if u_res: uid = u_res[0]['user_id']
         
-        try:
-            track_query = """
-                INSERT INTO participant_level_stats (user_id, contest_id, level, run_count)
-                VALUES (%s, %s, %s, 1)
-                ON DUPLICATE KEY UPDATE run_count = run_count + 1
-            """
-            db_manager.execute_update(track_query, (uid, contest_id, level))
-        except: pass
+        track_query = """
+            INSERT INTO participant_level_stats (user_id, contest_id, level, run_count)
+            VALUES (%s, %s, %s, 1)
+            ON CONFLICT(user_id, contest_id, level) DO UPDATE SET run_count = participant_level_stats.run_count + 1
+        """
+        db_manager.execute_update(track_query, (uid, contest_id, level))
 
     # 3. Execute Code (Sandbox Interface)
     test_results = []
@@ -526,7 +490,7 @@ def submit_question():
     question = q_res[0]
     
     # 2. Check for Duplicate Submission (Success Only)
-    check_query = "SELECT is_correct FROM submissions WHERE user_id=%s AND question_id=%s AND is_correct=1"
+    check_query = "SELECT is_correct FROM submissions WHERE user_id=%s AND question_id=%s AND is_correct=TRUE"
     check_res = db_manager.execute_query(check_query, (uid, question['question_id']))
     if check_res:
          return jsonify({'error': 'Already submitted successfully', 'submitted': True}), 400
@@ -594,7 +558,7 @@ def submit_question():
 
     # 6. Persistence (Guaranteed Insert)
     status = 'evaluated'
-    is_correct = 1 if all_passed else 0
+    is_correct = True if all_passed else False
     score_val = float(question.get('points') or 10.0)
     score = score_val if all_passed else 0.0
     
@@ -630,15 +594,34 @@ def submit_question():
     if all_passed:
         level = data.get('level', 1)
         # Update Participant Stats
-        recalc_query = """
-            UPDATE participant_level_stats ps
-            SET 
-                questions_solved = (SELECT COUNT(*) FROM submissions s WHERE s.user_id=ps.user_id AND s.is_correct=1),
-                level_score = (SELECT SUM(score_awarded) FROM submissions s WHERE s.user_id=ps.user_id)
-            WHERE ps.user_id=%s AND ps.contest_id=%s AND ps.level=%s
+        db_manager.execute_update("INSERT INTO participant_level_stats (user_id, contest_id, level) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (uid, contest_id, level))
+        
+        # Explicitly Calculate Stats for this Level
+        stats_query = """
+            SELECT 
+                COUNT(DISTINCT s.question_id) as solved_count,
+                SUM(s.score_awarded) as total_score
+            FROM submissions s
+            JOIN questions q ON s.question_id = q.question_id
+            JOIN rounds r ON q.round_id = r.round_id
+            WHERE s.user_id = %s 
+              AND s.contest_id = %s 
+              AND r.round_number = %s
+              AND s.is_correct = TRUE
         """
-        db_manager.execute_update("INSERT IGNORE INTO participant_level_stats (user_id, contest_id, level) VALUES (%s, %s, %s)", (uid, contest_id, level))
-        db_manager.execute_update(recalc_query, (uid, contest_id, level))
+        stats_res = db_manager.execute_query(stats_query, (uid, contest_id, level))
+        
+        new_solved = 0
+        new_score = 0
+        if stats_res:
+             new_solved = stats_res[0]['solved_count'] or 0
+             new_score = stats_res[0]['total_score'] or 0
+             
+        # Update Stats
+        db_manager.execute_update(
+            "UPDATE participant_level_stats SET questions_solved=%s, level_score=%s WHERE user_id=%s AND contest_id=%s AND level=%s",
+            (new_solved, new_score, uid, contest_id, level)
+        )
 
         # Real-time Broadcast
         from extensions import socketio
@@ -711,12 +694,14 @@ def get_participant_state():
              else: return jsonify({'error': 'User not found'}), 404
              
         # Fetch latest level
+        c_id = int(contest_id) if str(contest_id).isdigit() else contest_id
+        
         query = "SELECT level, violation_count, questions_solved, start_time, status FROM participant_level_stats WHERE user_id=%s AND contest_id=%s ORDER BY level DESC LIMIT 1"
-        res = db_manager.execute_query(query, (uid, contest_id))
+        res = db_manager.execute_query(query, (uid, c_id))
 
         # Fetch ALL Round Statuses (Single Source of Truth)
         rounds_query = "SELECT round_number, status FROM rounds WHERE contest_id=%s ORDER BY round_number ASC"
-        rounds_res = db_manager.execute_query(rounds_query, (contest_id,))
+        rounds_res = db_manager.execute_query(rounds_query, (c_id,))
         rounds_map = {r['round_number']: r['status'] for r in rounds_res} if rounds_res else {}
         
         if rounds_map.get(1) == 'pending' or 1 not in rounds_map:
@@ -724,11 +709,15 @@ def get_participant_state():
 
         # Fetch Global Active Level
         gl_query = "SELECT round_number, status FROM rounds WHERE contest_id=%s AND status='active' ORDER BY round_number ASC LIMIT 1"
-        gl_res = db_manager.execute_query(gl_query, (contest_id,))
+        gl_res = db_manager.execute_query(gl_query, (c_id,))
         global_active_level = gl_res[0]['round_number'] if gl_res else 1
         
         current_state = res[0] if res else None
         
+        # Initial Disqualification/Qualification Checks
+        is_disqualified_state = False
+        disq_reason = None
+
         # CLAMP: Ensure user cannot be ahead of the global active round
         if current_state and current_state['level'] > global_active_level:
             current_state['level'] = global_active_level
@@ -736,54 +725,32 @@ def get_participant_state():
             current_state['status'] = 'NOT_STARTED' # Force them to 'enter' again if needed
         
         # QUALIFICATION CHECK:
-        # If the global active level is > 1, we must verify if the user is in the 'shortlisted_participants' for this level.
-        # This handles the case where a user completed Level X but was not selected for Level X+1.
         if global_active_level > 1:
-            # Check if user is allowed for this level
             q_check = "SELECT is_allowed FROM shortlisted_participants WHERE contest_id=%s AND level=%s AND user_id=%s AND is_allowed=1"
-            q_res = db_manager.execute_query(q_check, (contest_id, global_active_level, uid))
+            q_res = db_manager.execute_query(q_check, (c_id, global_active_level, uid))
             
             if not q_res:
-                # User is NOT Shortlisted for this Active Level.
-                # However, we must be careful:
-                # If they are currently playing Level < Global Level, that's fine (maybe they are lagging behind?) 
-                # BUT the user request implies strict "if not select for next level block that id".
-                # Usually, if Level 3 is Active, everyone who passed Level 2 should have been shortlisted OR eliminated.
-                
-                # Check if they have completed the PREVIOUS level
-                prev_completed = False
-                if current_state:
-                     # If they are seemingly on the previous level completed?
-                     if current_state['level'] == global_active_level - 1 and current_state['status'] == 'COMPLETED':
-                         prev_completed = True
-                     # Or if they are on global level but not started yet?
-                     elif current_state['level'] == global_active_level:
-                         prev_completed = True # They reached it somehow?
-                
-                # If they are "at the door" of the global active level but not allowed:
                 is_disqualified_state = True
                 disq_reason = f"Not selected for Level {global_active_level}"
 
+        # Proctoring check (can override qualification)
+        pr_query = "SELECT total_violations, is_disqualified, disqualification_reason FROM participant_proctoring WHERE participant_id=%s AND contest_id=%s"
+        # Use simple username lookup if possible
+        username_for_query = user_id if isinstance(user_id, str) and not user_id.isdigit() else (u_res[0]['username'] if u_res else '')
+        p_res = db_manager.execute_query(pr_query, (username_for_query, c_id))
+        
+        total_violations = 0
+        if p_res:
+             total_violations = p_res[0]['total_violations'] or 0
+             if p_res[0]['is_disqualified']:
+                  is_disqualified_state = True
+                  disq_reason = p_res[0]['disqualification_reason'] or disq_reason
+        
         # RESTORE: Needed for JSON response
         global_level_data = {'round_number': global_active_level, 'status': 'active'}
         
-        cd_key = f"contest_{contest_id}_countdown"
+        cd_key = f"contest_{c_id}_countdown"
         cd_res = db_manager.execute_query("SELECT value FROM admin_state WHERE key_name=%s", (cd_key,))
-
-
-        
-        # 1. Fetch TOTAL Violations and Disqualification Status
-        pr_query = "SELECT total_violations, is_disqualified, disqualification_reason FROM participant_proctoring WHERE participant_id=%s AND contest_id=%s"
-        p_res = db_manager.execute_query(pr_query, (user_id if isinstance(user_id, str) and not user_id.isdigit() else (u_res[0]['username'] if u_res else ''), contest_id))
-        
-        total_violations = 0
-        is_disqualified_state = False
-        disq_reason = None
-        
-        if p_res:
-             total_violations = p_res[0]['total_violations'] if p_res[0]['total_violations'] is not None else 0
-             is_disqualified_state = bool(p_res[0]['is_disqualified'])
-             disq_reason = p_res[0]['disqualification_reason']
 
         # 2. Get Duration (With Strict Defaults + Admin Override)
         def get_default_duration(l):
@@ -807,15 +774,14 @@ def get_participant_state():
              except: pass
 
         # 4. Solved Question IDs
-        s_query = "SELECT question_id FROM submissions WHERE user_id=%s AND contest_id=%s AND is_correct=1"
+        s_query = "SELECT question_id FROM submissions WHERE user_id=%s AND contest_id=%s AND is_correct=TRUE"
         s_res = db_manager.execute_query(s_query, (uid, contest_id))
         solved_ids = [str(r['question_id']) for r in s_res] if s_res else []
 
         # 5. Format Start Time (Strict UTC with Z to prevent browser drift)
         def format_utc(dt):
             if not dt: return None
-            # Ensure it's treated as UTC. 
-            # If the DB returned a naive object, we just add Z.
+            if isinstance(dt, str): return dt
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         return jsonify({
@@ -863,7 +829,7 @@ def start_level():
         now_utc = datetime.datetime.utcnow()
         
         db_manager.execute_update(
-            "INSERT IGNORE INTO participant_level_stats (user_id, contest_id, level, status, start_time) VALUES (%s, %s, %s, 'NOT_STARTED', %s)",
+            "INSERT INTO participant_level_stats (user_id, contest_id, level, status, start_time) VALUES (%s, %s, %s, 'NOT_STARTED', %s) ON CONFLICT DO NOTHING",
             (uid, contest_id, level, now_utc)
         )
         
@@ -901,7 +867,7 @@ def start_level():
             'success': True, 
             'level': level, 
             'status': 'IN_PROGRESS',
-            'start_time': start_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            'start_time': start_time if isinstance(start_time, str) else start_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             'level_duration_minutes': duration
         })
         
@@ -965,7 +931,7 @@ def submit_level():
     r_check = db_manager.execute_query("SELECT round_id FROM rounds WHERE contest_id=%s AND round_number=%s", (contest_id, next_level))
     if r_check:
         db_manager.execute_update(
-            "INSERT IGNORE INTO participant_level_stats (user_id, contest_id, level, status) VALUES (%s, %s, %s, 'NOT_STARTED')",
+            "INSERT INTO participant_level_stats (user_id, contest_id, level, status) VALUES (%s, %s, %s, 'NOT_STARTED') ON CONFLICT DO NOTHING",
             (uid, contest_id, next_level)
         )
     
@@ -1006,7 +972,7 @@ def qualify_participants(contest_id):
              if res: uid = res[0]['user_id']
         
         db_manager.execute_update(
-            "INSERT INTO shortlisted_participants (contest_id, level, user_id, is_allowed) VALUES (%s, %s, %s, 1) ON DUPLICATE KEY UPDATE is_allowed=1",
+            "INSERT INTO shortlisted_participants (contest_id, level, user_id, is_allowed) VALUES (%s, %s, %s, 1) ON CONFLICT(contest_id, level, user_id) DO UPDATE SET is_allowed=1",
             (contest_id, level, uid)
         )
         count += 1
@@ -1074,6 +1040,16 @@ def complete_specific_level(contest_id, level):
     socketio.emit('contest:updated', {'contest_id': contest_id})
     return jsonify({'success': True})
 
+@bp.route('/<contest_id>/level/<int:level>/lock', methods=['POST'])
+@admin_required
+def lock_specific_level(contest_id, level):
+    db_manager.execute_update("UPDATE rounds SET status='pending', is_locked=TRUE WHERE contest_id=%s AND round_number=%s", (contest_id, level))
+    
+    from extensions import socketio
+    socketio.emit('level:locked', {'level': level})
+    socketio.emit('contest:updated', {'contest_id': contest_id})
+    return jsonify({'success': True})
+
 
 
 @bp.route('/<contest_id>/finalize-round', methods=['POST'])
@@ -1102,47 +1078,128 @@ def finalize_round(contest_id):
 @bp.route('/<contest_id>/rounds', methods=['GET'])
 @admin_required
 def get_rounds(contest_id):
-    query = "SELECT * FROM rounds WHERE contest_id=%s ORDER BY round_number"
-    rounds = db_manager.execute_query(query, (contest_id,))
-    return jsonify({'rounds': rounds})
+    try:
+        c_id = int(contest_id) if str(contest_id).isdigit() else contest_id
+        query = "SELECT * FROM rounds WHERE contest_id=%s ORDER BY round_number"
+        rounds = db_manager.execute_query(query, (c_id,))
+        return jsonify({'rounds': rounds})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 @bp.route('/<contest_id>/stats', methods=['GET'])
 def get_contest_stats(contest_id):
     # Calculate stats for the specific contest
-    
-    # 1. Total Participants (Registered)
-    p_query = "SELECT COUNT(*) as count FROM users WHERE role='participant'"
-    p_res = db_manager.execute_query(p_query)
-    total = p_res[0]['count'] if p_res else 0
-    
-    # 2. Active (Online/Heartbeat recently or In Progress status)
-    # let's assume 'IN_PROGRESS' in level stats means active
-    a_query = "SELECT COUNT(DISTINCT user_id) as count FROM participant_level_stats WHERE contest_id=%s AND status='IN_PROGRESS'"
-    a_res = db_manager.execute_query(a_query, (contest_id,))
-    active = a_res[0]['count'] if a_res else 0
-    
-    # 3. Violations (Total in this contest)
-    v_query = "SELECT COUNT(*) as count FROM violations WHERE contest_id=%s"
-    v_res = db_manager.execute_query(v_query, (contest_id,))
-    viols = v_res[0]['count'] if v_res else 0
-    
-    # 4. Solved (Total passed submissions)
-    s_query = "SELECT COUNT(*) as count FROM submissions WHERE contest_id=%s AND is_correct=1"
-    s_res = db_manager.execute_query(s_query, (contest_id,))
-    solved = s_res[0]['count'] if s_res else 0
-    
-    # Get Configured Wait Time + Countdown Status
-    cd_key = f"contest_{contest_id}_countdown"
-    cd_res = db_manager.execute_query("SELECT value FROM admin_state WHERE key_name=%s", (cd_key,))
-    countdown_state = cd_res[0]['value'] if cd_res else 'stopped'
+    try:
+        c_id = int(contest_id) if str(contest_id).isdigit() else contest_id
+        
+        # 1. Total Participants (Registered)
+        p_query = "SELECT COUNT(*) as count FROM users WHERE role='participant'"
+        p_res = db_manager.execute_query(p_query)
+        total = p_res[0]['count'] if p_res else 0
+        
+        # 2. Active (Online/Heartbeat recently or In Progress status)
+        # let's assume 'IN_PROGRESS' in level stats means active
+        a_query = "SELECT COUNT(DISTINCT user_id) as count FROM participant_level_stats WHERE contest_id=%s AND status='IN_PROGRESS'"
+        a_res = db_manager.execute_query(a_query, (c_id,))
+        active = a_res[0]['count'] if a_res else 0
+        
+        # 3. Violations (Total in this contest)
+        v_query = "SELECT COUNT(*) as count FROM violations WHERE contest_id=%s"
+        v_res = db_manager.execute_query(v_query, (c_id,))
+        viols = v_res[0]['count'] if v_res else 0
+        
+        # 4. Solved (Total passed submissions)
+        s_query = "SELECT COUNT(*) as count FROM submissions WHERE contest_id=%s AND is_correct=TRUE"
+        s_res = db_manager.execute_query(s_query, (c_id,))
+        solved = s_res[0]['count'] if s_res else 0
+        
+        # Get Configured Wait Time + Countdown Status
+        cd_key = f"contest_{c_id}_countdown"
+        cd_res = db_manager.execute_query("SELECT value FROM admin_state WHERE key_name=%s", (cd_key,))
+        countdown_state = cd_res[0]['value'] if cd_res else 'stopped'
 
-    return jsonify({
-        'total_participants': total,
-        'active_participants': active,
-        'violations_detected': viols,
-        'questions_solved': solved,
-        'average_score': 0,
-        'countdown_state': countdown_state
-    })
+        return jsonify({
+            'total_participants': total,
+            'active_participants': active,
+            'violations_detected': viols,
+            'questions_solved': solved,
+            'average_score': 0,
+            'countdown_state': countdown_state
+        })
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+@bp.route('/<contest_id>/countdown', methods=['GET', 'POST'])
+@admin_required
+def manage_contest_countdown(contest_id):
+    import json
+    from datetime import datetime, timedelta
+    
+    key = f"contest_{contest_id}_countdown"
+    
+    if request.method == 'GET':
+        # Fetch status
+        # SQLite uses different query for Upsert usually, but here we just select
+        res = db_manager.execute_query("SELECT value FROM admin_state WHERE key_name=%s", (key,))
+        if res:
+             try:
+                 data = json.loads(res[0]['value'])
+                     # Check if expired
+                 if data.get('end_time'):
+                     end = datetime.fromisoformat(data['end_time'].replace('Z', '+00:00'))
+                     now = datetime.utcnow()
+                     # If end is aware, make now aware
+                     if end.tzinfo is not None:
+                         now = now.replace(tzinfo=datetime.timezone.utc)
+                         
+                     if now > end:
+                         data['active'] = False
+                 return jsonify(data)
+             except Exception as e: 
+                 print(f"Countdown Error: {e}")
+                 pass
+             
+        return jsonify({'active': False})
+        
+    if request.method == 'POST':
+        data = request.get_json()
+        action = data.get('action') # start/stop
+        
+        if action == 'start':
+            duration_minutes = int(data.get('duration', 15))
+            target_level = data.get('target_level')
+            
+            end_time = datetime.utcnow() + timedelta(minutes=duration_minutes)
+            
+            state = {
+                'active': True,
+                'end_time': end_time.isoformat() + 'Z',
+                'duration': duration_minutes,
+                'target_level': target_level
+            }
+            
+            # Save to DB
+            val = json.dumps(state)
+            # Upsert for Postgres
+            db_manager.execute_update("INSERT INTO admin_state (key_name, value) VALUES (%s, %s) ON CONFLICT (key_name) DO UPDATE SET value = EXCLUDED.value", (key, val))
+            
+            # Emit
+            from extensions import socketio
+            socketio.emit('countdown:start', state)
+            
+            return jsonify({'success': True, 'state': state})
+            
+        elif action == 'stop':
+            state = {'active': False}
+            val = json.dumps(state)
+            db_manager.execute_update("INSERT INTO admin_state (key_name, value) VALUES (%s, %s) ON CONFLICT (key_name) DO UPDATE SET value = EXCLUDED.value", (key, val))
+            
+            from extensions import socketio
+            socketio.emit('countdown:stop', {})
+            
+            return jsonify({'success': True})
+            
+    return jsonify({'error': 'Invalid request'}), 400
 
 

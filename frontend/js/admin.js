@@ -771,14 +771,24 @@ const Admin = {
         } catch (e) { console.error(e); Toast.show("Failed to complete", "error"); }
     },
 
-    async toggleCountdown() {
-        // Fetch fresh state first to be sure
+    async lockLevel(level) {
+        if (!confirm(`LOCK Level ${level}? Submissions will be disabled and status reverted to Pending.`)) return;
         try {
-            const res = await API.request(`/contest/${this.activeContestId}/countdown`);
-            const isActive = res.active === true;
+            await API.request(`/contest/${this.activeContestId}/level/${level}/lock`, 'POST');
+            Toast.show(`Level ${level} Locked`, 'warning');
+            this.loadDashboard();
+        } catch (e) { console.error(e); Toast.show("Failed to lock", "error"); }
+    },
 
-            // Toggle
-            const action = isActive ? 'stop' : 'start';
+    async toggleCountdown() {
+        const btn = document.getElementById('btn-countdown');
+        if (!btn) return;
+
+        try {
+            // Check current status from button text or state
+            const isRunning = btn.innerText.includes('Stop');
+            const action = isRunning ? 'stop' : 'start';
+
             const sel = document.getElementById('wait-time-selector');
             const duration = sel ? sel.value : 15;
 
@@ -788,15 +798,33 @@ const Admin = {
                 targetLevel = levelSel.value;
             }
 
-            const toggleRes = await API.request(`/contest/${this.activeContestId}/countdown`, 'POST', { action, duration, target_level: targetLevel });
+            // UI Feedback: Show loading
+            const originalHTML = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processing...';
+            btn.disabled = true;
+
+            const toggleRes = await API.request(`/contest/${this.activeContestId}/countdown`, 'POST', {
+                action,
+                duration,
+                target_level: targetLevel
+            });
 
             if (toggleRes.success) {
-                this.loadDashboard(); // Refresh UI fully
+                // Update local state immediately for better UX
+                const active = action === 'start';
+                btn.innerHTML = `<i class="fa-solid ${active ? 'fa-stop' : 'fa-clock'}"></i> ${active ? 'Stop Countdown' : 'Start Countdown'}`;
+                btn.style.backgroundColor = active ? 'var(--error)' : '#d97706';
+                btn.disabled = false;
+
+                // Load Dashboard will handle rendering the "Ends at" text and final state
+                await this.loadDashboard();
                 Toast.show(`Countdown ${action.toUpperCase()}ED`, 'success');
             }
         } catch (e) {
             console.error(e);
             Toast.show("Failed to toggle countdown", "error");
+            // Revert button if possible
+            this.loadDashboard();
         }
     },
 
@@ -993,6 +1021,7 @@ const Admin = {
                                         
                                         <div style="margin-top: 10px; display: flex; gap: 5px; justify-content: center;">
                                             <button class="btn btn-sm btn-primary" style="font-size: 0.7rem; padding: 2px 8px;" onclick="event.stopPropagation(); Admin.activateLevel(${lv})">Start</button>
+                                            <button class="btn btn-sm" style="font-size: 0.7rem; padding: 2px 8px; background:#fff1f2; color:#be123c; border:1px solid #fda4af;" onclick="event.stopPropagation(); Admin.lockLevel(${lv})"><i class="fa-solid fa-lock"></i></button>
                                             <button class="btn btn-sm btn-secondary" style="font-size: 0.7rem; padding: 2px 8px; color: #059669; border-color: #059669;" onclick="event.stopPropagation(); Admin.completeLevel(${lv})">Complete</button>
                                         </div>
                                     </div>
@@ -1048,8 +1077,8 @@ const Admin = {
                         <div style="background: #fffbeb; padding: 1.5rem; border-radius: var(--radius-xl); border: 1px solid #fef3c7;">
                             <h4 style="color: #b45309; margin-bottom: 0.5rem;"><i class="fa-solid fa-hourglass-start"></i> 3. Progression</h4>
                             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.25rem;">Trigger wait time for the qualifying participants.</p>
-                            <button id="btn-countdown" class="btn btn-primary" onclick="Admin.toggleCountdown()" 
-                                style="width: 100%; border: none; font-weight: 600; ${countdown.active ? 'background-color: var(--error);' : 'background-color: #d97706;'}">
+                            <button id="btn-countdown" class="btn" onclick="Admin.toggleCountdown()" 
+                                style="width: 100%; border: none; font-weight: 600; color: white; background-color: ${countdown.active ? 'var(--error)' : '#d97706'};">
                                 <i class="fa-solid ${countdown.active ? 'fa-stop' : 'fa-clock'}"></i> 
                                 ${countdown.active ? 'Stop Countdown' : 'Start Countdown'}
                             </button>
@@ -1106,29 +1135,7 @@ const Admin = {
         }
     },
 
-    // Toggle Countdown
-    async startWaitCountdown(e) {
-        const btn = document.getElementById('btn-countdown');
-        if (!btn) return;
-
-        const isRunning = btn.innerText.includes('Stop');
-        const action = isRunning ? 'stop' : 'start';
-
-        try {
-            await API.request(`/contest/${this.activeContestId}/countdown`, 'POST', { action });
-            if (action === 'start') {
-                btn.innerHTML = '<i class="fa-solid fa-stop"></i> Stop Countdown';
-                btn.style.backgroundColor = 'var(--error)';
-                Toast.show("Countdown Started", "success");
-            } else {
-                btn.innerHTML = '<i class="fa-solid fa-clock"></i> Start Wait Countdown';
-                btn.style.backgroundColor = '#d97706';
-                Toast.show("Countdown Stopped", "info");
-            }
-        } catch (err) {
-            Toast.show("Failed to toggle countdown", "error");
-        }
-    },
+    // Countdown utilities moved to toggleCountdown for consolidation
 
     async unlockNextLevel() {
         if (!confirm("Unlock next level for shortlisted participants?")) return;
@@ -1392,12 +1399,12 @@ const Admin = {
 
                 for (const row of jsonData) {
                     // Try to map various column name possibilities
-                    const pid = row['Participant ID'] || row['ID'] || row['id'] || row['User ID'];
-                    const name = row['Full Name'] || row['Name'] || row['Student Name'];
-                    const college = row['College'] || row['Institution'] || row['College Name'];
-                    const dept = row['Department'] || row['Dept'] || row['Branch'];
-                    const phone = row['Phone'] || row['Mobile'] || row['Contact'];
-                    const email = row['Email'] || row['Email Address'] || row['Mail'];
+                    const pid = row['participant_id'] || row['Participant ID'] || row['ID'] || row['id'] || row['User ID'];
+                    const name = row['name'] || row['Full Name'] || row['Name'] || row['Student Name'];
+                    const college = row['college'] || row['College'] || row['Institution'] || row['College Name'];
+                    const dept = row['department'] || row['Department'] || row['Dept'] || row['Branch'];
+                    const phone = row['phone'] || row['Phone'] || row['Mobile'] || row['Contact'];
+                    const email = row['email'] || row['Email'] || row['Email Address'] || row['Mail'];
 
                     if (pid && name) {
                         try {

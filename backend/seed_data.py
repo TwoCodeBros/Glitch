@@ -5,6 +5,7 @@ from db_connection import db_manager
 import datetime
 import json
 import traceback
+from utils.password_utils import password_manager
 
 def seed_data():
     print("Beginning Seed Data...")
@@ -54,12 +55,12 @@ def seed_data():
             print(f"Contest exists: ID {contest_id}")
 
         # Check if round exists
-        existing_rounds = db_manager.execute_query("SELECT round_id FROM rounds WHERE contest_id=%s AND round_number=1", (contest_id,))
+        existing_rounds = db_manager.execute_query("SELECT round_id FROM rounds WHERE contest_id=? AND round_number=1", (contest_id,))
         round_id = 1
         if not existing_rounds:
             print("Creating Round 1...")
             # For SQLite, use params as tuple
-            res = db_manager.execute_update("INSERT INTO rounds (contest_id, round_name, round_number, time_limit_minutes, total_questions, status, is_locked, allowed_language) VALUES (%s, 'Level 1 - Basics', 1, 60, 2, 'active', 0, 'python')", (contest_id,))
+            res = db_manager.execute_update("INSERT INTO rounds (contest_id, round_name, round_number, time_limit_minutes, total_questions, status, is_locked, allowed_language) VALUES (?, 'Level 1 - Basics', 1, 60, 2, 'active', 0, 'python')", (contest_id,))
             round_id = res['last_id']
         else:
             round_id = existing_rounds[0]['round_id']
@@ -73,8 +74,22 @@ def seed_data():
         else:
             print("User PART001 exists")
 
+        # Check if admin user exists
+        existing_admin = db_manager.execute_query("SELECT user_id FROM users WHERE username='admin'")
+        if not existing_admin:
+            print("Creating Admin User 'admin'...")
+            # Hash password
+            password_hash = password_manager.hash_password('admin', method='pbkdf2')
+            
+            db_manager.execute_update("""
+                INSERT INTO users (username, email, password_hash, full_name, role, admin_status, status)
+                VALUES ('admin', 'admin@example.com', ?, 'System Administrator', 'admin', 'APPROVED', 'active')
+            """, (password_hash,))
+        else:
+            print("User admin exists")
+
         # Check questions
-        existing_q = db_manager.execute_query("SELECT question_id FROM questions WHERE round_id=%s", (round_id,))
+        existing_q = db_manager.execute_query("SELECT question_id FROM questions WHERE round_id=?", (round_id,))
         
         if not existing_q:
             print("Creating Questions...")
@@ -88,7 +103,7 @@ def seed_data():
             
             db_manager.execute_update("""
                 INSERT INTO questions (round_id, question_number, question_title, question_description, buggy_code, expected_output, test_cases, difficulty_level, points, test_input)
-                VALUES (%s, 1, 'Fix the Sum', 'The function should return the sum of two numbers, but it subtracts them.', %s, '5', %s, 'Easy', 10, '2 3')
+                VALUES (?, 1, 'Fix the Sum', 'The function should return the sum of two numbers, but it subtracts them.', ?, '5', ?, 'Easy', 10, '2 3')
             """, (round_id, buggy1, tcs1))
 
             # Q2
@@ -100,7 +115,7 @@ def seed_data():
 
             db_manager.execute_update("""
                 INSERT INTO questions (round_id, question_number, question_title, question_description, buggy_code, expected_output, test_cases, difficulty_level, points, test_input)
-                VALUES (%s, 2, 'Array Reverse', 'Reverse the array.', %s, '[3, 2, 1]', %s, 'Easy', 20, '1,2,3')
+                VALUES (?, 2, 'Array Reverse', 'Reverse the array.', ?, '[3, 2, 1]', ?, 'Easy', 20, '1,2,3')
             """, (round_id, buggy2, tcs2))
             
         else:

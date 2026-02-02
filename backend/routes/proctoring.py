@@ -229,14 +229,14 @@ def report_violation():
         username = participant_id_input
         
         # Try finding by username first (exact match)
-        u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s", (username,))
-        # If not, try by user_id string
-        if not u_res:
-             u_res = db.execute_query("SELECT user_id, username FROM users WHERE user_id=%s", (username,))
-             
+        if username.isdigit():
+            u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s OR user_id=%s", (username, int(username)))
+        else:
+            u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s", (username,))
+            
         if u_res:
              user_id = u_res[0]['user_id']
-             username = u_res[0]['username'] # Normalize case
+             username = u_res[0]['username'] 
         else:
             return jsonify({'error': 'User not found'}), 404
 
@@ -347,11 +347,11 @@ def get_stats(contest_id):
         if res1 and res1[0]['val']: stats['total_violations'] = float(res1[0]['val']) # Safe cast
         
         # Active Risky: Count of participants with risk high/critical who are NOT disqualified
-        res2 = db.execute_query("SELECT COUNT(*) as val FROM participant_proctoring WHERE contest_id=%s AND risk_level IN ('high', 'critical') AND is_disqualified=0", (contest_id,))
+        res2 = db.execute_query("SELECT COUNT(*) as val FROM participant_proctoring WHERE contest_id=%s AND risk_level IN ('high', 'critical') AND is_disqualified=FALSE", (contest_id,))
         if res2: stats['active_risky_participants'] = int(res2[0]['val'])
         
         # Disqualified
-        res3 = db.execute_query("SELECT COUNT(*) as val FROM participant_proctoring WHERE contest_id=%s AND is_disqualified=1", (contest_id,))
+        res3 = db.execute_query("SELECT COUNT(*) as val FROM participant_proctoring WHERE contest_id=%s AND is_disqualified=TRUE", (contest_id,))
         if res3: stats['auto_disqualifications'] = int(res3[0]['val'])
         
         return jsonify({'success': True, 'stats': stats})
@@ -679,8 +679,11 @@ def reset_progress():
     db = get_db()
     try:
         # Resolve User ID Integer
-        user_id = None
-        u_res = db.execute_query("SELECT user_id FROM users WHERE username=%s OR user_id=%s", (participant_id, participant_id))
+        if str(participant_id).isdigit():
+             u_res = db.execute_query("SELECT user_id FROM users WHERE username=%s OR user_id=%s", (participant_id, int(participant_id)))
+        else:
+             u_res = db.execute_query("SELECT user_id FROM users WHERE username=%s", (participant_id,))
+             
         if u_res: user_id = u_res[0]['user_id']
         else: return jsonify({'error': 'User not found'}), 404
         

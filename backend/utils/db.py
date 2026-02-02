@@ -5,11 +5,10 @@ import logging
 from db_connection import db_manager
 from config import Config
 
-# Fallback Mock for safety, though we now prefer MySQL
-class MySQLBridge:
-    """Bridges the existing Supabase-style calls to our new MySQL Manager"""
+class DatabaseBridge:
+    """Bridges Supabase-style calls to our Postgres Manager"""
     def table(self, table_name):
-        return MySQLTable(table_name)
+        return PostgresTable(table_name)
     
     def execute_query(self, query, params=None):
         return db_manager.execute_query(query, params)
@@ -17,7 +16,7 @@ class MySQLBridge:
     def execute_update(self, query, params=None):
         return db_manager.execute_update(query, params)
 
-class MySQLTable:
+class PostgresTable:
     def __init__(self, table_name):
         self.table_name = table_name
         self.filters = {}
@@ -28,11 +27,14 @@ class MySQLTable:
 
     def insert(self, data):
         columns = ", ".join(data.keys())
+        # PostgreSQL uses %s for placeholders
         placeholders = ", ".join(["%s"] * len(data))
         values = tuple(data.values())
-        query = f"INSERT INTO {self.table_name} ({columns}) VALUES ({placeholders})"
-        db_manager.execute_update(query, values)
-        return self
+        query = f"INSERT INTO {self.table_name} ({columns}) VALUES ({placeholders}) RETURNING *"
+        res_data = db_manager.execute_update(query, values)
+        # We need to simulate the response structure expected by frontend or internal logic
+        # Usually it returns an object with .data property containing list
+        return type('obj', (object,), {'data': [res_data] if res_data else []})
 
     def update(self, data):
         self.update_data = data
@@ -103,6 +105,6 @@ class MySQLTable:
 
 
 def get_db():
-    # We now return a bridge to our MySQL DatabaseManager
-    return MySQLBridge()
+    # Return the standardized Postgres bridge
+    return DatabaseBridge()
 

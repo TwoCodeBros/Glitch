@@ -24,7 +24,8 @@ def get_leaderboard():
             pls.status,
             pls.start_time, 
             pls.completed_at,
-            TIMESTAMPDIFF(SECOND, pls.start_time, pls.completed_at) as time_taken_sec
+            (EXTRACT(EPOCH FROM pls.completed_at) - EXTRACT(EPOCH FROM pls.start_time)) as time_taken_sec,
+            (SELECT COUNT(*) FROM questions q JOIN rounds r ON q.round_id = r.round_id WHERE r.round_number = pls.level AND r.contest_id = pls.contest_id) as total_qs_count
         FROM participant_level_stats pls
         JOIN users u ON pls.user_id = u.user_id
         WHERE u.role = 'participant' AND pls.level = %s
@@ -64,7 +65,8 @@ def get_leaderboard():
                 'score': float(row['total_score']),
                 'time': time_str,
                 'solved': row['questions_solved'],
-                'status': row['status']
+                'status': row['status'],
+                'total_questions': row['total_qs_count']
             })
             
     return jsonify({
@@ -87,7 +89,7 @@ def download_leaderboard_report():
             pls.level_score as total_score,
             pls.questions_solved,
             pls.status,
-            TIMESTAMPDIFF(SECOND, pls.start_time, pls.completed_at) as time_taken_sec
+            (EXTRACT(EPOCH FROM pls.completed_at) - EXTRACT(EPOCH FROM pls.start_time)) as time_taken_sec
         FROM participant_level_stats pls
         JOIN users u ON pls.user_id = u.user_id
         WHERE u.role = 'participant' AND pls.level = %s

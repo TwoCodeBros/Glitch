@@ -1223,7 +1223,7 @@
                             this.fetchAndApplyState();
                         }, 'info');
                     } else {
-                        Toast.show("Error finalizing level: " + res.message, "error");
+                        Toast.show("Error finalizing level: " + (res.message || res.error || "Unknown Error"), "error");
                         if (btn) btn.disabled = false;
                     }
                 } catch (e) {

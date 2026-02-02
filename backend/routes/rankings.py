@@ -56,7 +56,7 @@ def get_public_rankings():
                 u.department,
                 u.college,
                 COALESCE(ls.level_score, 0) as score,
-                COALESCE(TIMESTAMPDIFF(SECOND, ls.start_time, ls.completed_at), 0) as time_taken,
+                COALESCE((EXTRACT(EPOCH FROM ls.completed_at) - EXTRACT(EPOCH FROM ls.start_time)), 0) as time_taken,
                 COALESCE(ls.questions_solved, 0) as solved_count
             FROM users u
             JOIN participant_level_stats ls ON u.user_id = ls.user_id

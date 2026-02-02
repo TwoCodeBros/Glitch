@@ -92,7 +92,7 @@ const Leaderboard = {
                     <td class="score-cell">${p.score}</td>
                     <td style="font-family: var(--font-mono);">${p.time}</td>
                     <td>
-                        <span class="badge badge-success">${p.solved || 0}/3</span>
+                        <span class="badge badge-success">${p.solved || 0}/${p.total_questions || '?'}</span>
                     </td>
                 </tr>
             `;

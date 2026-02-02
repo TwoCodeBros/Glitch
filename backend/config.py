@@ -23,7 +23,7 @@ class Config:
     
     # Frontend URL for CORS (restrict in production)
     FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5000')
-    ALLOWED_ORIGINS = os.getenv('ALLOWED_ORIGINS', FRONTEND_URL).split(',')
+    ALLOWED_ORIGINS = os.getenv('ALLOWED_ORIGINS', f'{FRONTEND_URL},http://127.0.0.1:5000').split(',')
     
     # Security Headers
     SECURITY_HEADERS = {

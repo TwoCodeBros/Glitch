@@ -1,0 +1,5 @@
+| participant_id | name | email | phone | college | department |
+|---|---|---|---|---|---|
+| PART001 | Participant One | part001@example.com | 1234567890 | Tech University | CS |
+| PART002 | Participant Two | part002@example.com | 0987654321 | Tech University | IT |
+| PART003 | Participant Three | part003@example.com | 1122334455 | Other College | MCA |

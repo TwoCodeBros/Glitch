@@ -7,15 +7,21 @@ def create_app(config_class=Config):
     app.config.from_object(config_class)
 
     # Initialize extensions with secure CORS configuration
+    allowed_origins_clean = [o.strip() for o in app.config.get('ALLOWED_ORIGINS', []) if o.strip()]
+    if app.config.get('DEBUG'):
+        # In debug mode, allow commonly used development origins automatically
+        if 'http://127.0.0.1:5000' not in allowed_origins_clean: allowed_origins_clean.append('http://127.0.0.1:5000')
+        if 'http://localhost:5000' not in allowed_origins_clean: allowed_origins_clean.append('http://localhost:5000')
+
     cors.init_app(app, resources={
         r"/api/*": {
-            "origins": app.config.get('ALLOWED_ORIGINS', [app.config.get('FRONTEND_URL', 'http://localhost:5000')]),
+            "origins": allowed_origins_clean,
             "supports_credentials": True,
             "allow_headers": ["Content-Type", "Authorization"],
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
         }
     })
-    socketio.init_app(app, cors_allowed_origins=app.config.get('ALLOWED_ORIGINS', '*'))
+    socketio.init_app(app, cors_allowed_origins=allowed_origins_clean)
     
     # Add security headers to all responses
     @app.after_request

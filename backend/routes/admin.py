@@ -15,7 +15,7 @@ def get_stats():
     questions = db_manager.execute_query("SELECT question_id FROM questions")
     submissions = db_manager.execute_query("SELECT submission_id, is_correct FROM submissions")
     active = db_manager.execute_query("SELECT user_id FROM users WHERE role='participant' AND status='active'")
-    violations = db_manager.execute_query("SELECT id FROM violations")
+    violations = db_manager.execute_query("SELECT violation_id as id FROM violations")
 
     solved_count = len([s for s in submissions if s['is_correct']]) if submissions else 0
 
@@ -143,9 +143,9 @@ def get_questions():
         for q in raw_data:
             formatted.append({
                 'id': q.get('question_id'),
-                'title': q.get('question_title'),
-                'description': q.get('question_description'),
-                'difficulty': q.get('difficulty_level'),
+                'title': q.get('title'),
+                'description': q.get('description'),
+                'difficulty': q.get('difficulty'),
                 'expected_output': q.get('expected_output'),
                 'test_cases': q.get('test_cases'),
                 'round_number': q.get('round_id'), # Simplified

@@ -15,19 +15,29 @@ def create_question_logic(contest_id, round_number, data):
         r_res = db_manager.execute_query(r_query, (contest_id, round_number))
         
         if not r_res:
-             raise ValueError(f"Round {round_number} for Contest {contest_id} not found.")
+             # Auto-create Missing Round
+             print(f"Round {round_number} MISSING for Contest {contest_id}. Auto-creating...")
+             insert_q = """
+                INSERT INTO rounds (contest_id, round_name, round_number, time_limit_minutes, total_questions, status, is_locked)
+                VALUES (%s, %s, %s, 45, 0, 'pending', 1)
+             """
+             db_manager.execute_update(insert_q, (contest_id, f"Level {round_number}", round_number))
+             # Refetch
+             r_res = db_manager.execute_query(r_query, (contest_id, round_number))
+             if not r_res:
+                 raise ValueError(f"Failed to create Round {round_number}.")
              
         round_id = r_res[0]['round_id']
         title = data.get('title')
 
         # Duplicate Check
-        dup_check = db_manager.execute_query("SELECT question_id FROM questions WHERE round_id=%s AND question_title=%s", (round_id, title))
+        dup_check = db_manager.execute_query("SELECT question_id FROM questions WHERE round_id=%s AND title=%s", (round_id, title))
         if dup_check:
             raise ValueError(f"Question '{title}' already exists in Level {round_number}.")
         
         q_query = """
             INSERT INTO questions 
-            (round_id, question_number, question_title, question_description, expected_output, buggy_code, difficulty_level, points, test_cases, test_input)
+            (round_id, question_number, title, description, expected_output, buggy_code, difficulty, points, test_cases, test_input)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
         
@@ -81,7 +91,7 @@ def activate_level_logic(contest_id, level, wait_time=0):
     if wait_time > 0:
         start_time = start_time + timedelta(minutes=wait_time)
         
-    u_q = "UPDATE rounds SET status='active', start_time=%s WHERE contest_id=%s AND round_number=%s"
+    u_q = "UPDATE rounds SET status='active', is_locked=FALSE, start_time=%s WHERE contest_id=%s AND round_number=%s"
     db_manager.execute_update(u_q, (start_time, contest_id, level))
     
     # Notify via SocketIO (Return info to caller or emit here if we import extensions)

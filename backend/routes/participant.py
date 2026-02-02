@@ -12,14 +12,22 @@ def get_participant_levels(participant_id):
     Checks both global round status and individual participant progress.
     """
     db = get_db()
-    contest_id = request.args.get('contest_id', 1) 
+    c_arg = request.args.get('contest_id', 1)
+    try:
+        contest_id = int(c_arg)
+    except:
+        contest_id = 1
 
     try:
         # 1. Resolve User ID
         user_id = None
         username = participant_id
         
-        u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s OR user_id=%s", (username, username))
+        if username.isdigit():
+            u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s OR user_id=%s", (username, int(username)))
+        else:
+            u_res = db.execute_query("SELECT user_id, username FROM users WHERE username=%s", (username,))
+            
         if u_res:
              user_id = u_res[0]['user_id']
         else:
@@ -73,7 +81,10 @@ def unlock_level_logic(data):
     
     participant_id = data.get('participant_id') or data.get('user_id')
     level = data.get('level') or data.get('level_number')
-    contest_id = data.get('contest_id', 1)
+    try:
+        contest_id = int(data.get('contest_id', 1))
+    except:
+        contest_id = 1
     
     if not participant_id or not level:
         return jsonify({'error': 'Missing required fields'}), 400
@@ -90,7 +101,7 @@ def unlock_level_logic(data):
              
         # Upsert
         db.execute_update(
-            "INSERT IGNORE INTO participant_level_stats (user_id, contest_id, level, status, start_time) VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO participant_level_stats (user_id, contest_id, level, status, start_time) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (user_id, contest_id, level, 'IN_PROGRESS', datetime.datetime.utcnow().isoformat())
         )
         
